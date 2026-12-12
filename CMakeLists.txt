@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.25)
+project(funnyfuse LANGUAGES C CXX)
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    message(FATAL_ERROR "funnyfuse requires macOS")
+endif()
+
+find_package(RocksDB CONFIG REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FUSE3 IMPORTED_TARGET fuse3)
+if(NOT FUSE3_FOUND)
+    message(FATAL_ERROR "Install macFUSE with FUSE 3 from https://macfuse.github.io/")
+endif()
+
+add_executable(app src/main.c
+    src/backend.c
+    src/fs.c
+    include/fs.h)
+# The API level is major*100 + minor, so 3.17 is 317, not 35. The
+# fuse_loop_cfg_* helpers need >= 312; the installed libfuse is 3.18.3.
+target_compile_definitions(app PRIVATE FUSE_USE_VERSION=317)
+target_link_libraries(app PRIVATE RocksDB::rocksdb PkgConfig::FUSE3)
+target_include_directories(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+enable_testing()
+add_executable(dependency_smoke tests/dependency_smoke.c)
+# RocksDB is a C++ library even when called through its C API.
+set_target_properties(dependency_smoke PROPERTIES
+    C_STANDARD 17
+    C_STANDARD_REQUIRED YES
+    C_EXTENSIONS NO
+    LINKER_LANGUAGE CXX
+    # Search pkg-config's FUSE 3 headers before macFUSE's FUSE 2 shim.
+    NO_SYSTEM_FROM_IMPORTED YES
+)
+target_compile_definitions(dependency_smoke PRIVATE FUSE_USE_VERSION=317)
+target_link_libraries(dependency_smoke PRIVATE RocksDB::rocksdb PkgConfig::FUSE3)
+add_test(NAME dependency_smoke COMMAND dependency_smoke)
