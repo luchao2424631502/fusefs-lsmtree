@@ -1,0 +1,40 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug funnyfuse Remount (macOS)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/macos/app",
+      "args": [
+        "-f",
+        "-s",
+        "--db=${workspaceFolder}/build/debug.db",
+        "${workspaceFolder}/build/mount"
+      ],
+      "cwd": "${workspaceFolder}",
+      "stopAtEntry": true,
+      "MIMode": "lldb",
+      "externalConsole": false,
+      "preLaunchTask": "Build funnyfuse Debug"
+    },
+    {
+      "name": "Debug funnyfuse Init (macOS)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/macos/app",
+      "args": [
+        "-f",
+        "-s",
+        "--init",
+        "--db=${workspaceFolder}/build/debug.db",
+        "${workspaceFolder}/build/mount"
+      ],
+      "cwd": "${workspaceFolder}",
+      "stopAtEntry": true,
+      "MIMode": "lldb",
+      "externalConsole": false,
+      "preLaunchTask": "Build funnyfuse Debug"
+    }
+  ]
+}

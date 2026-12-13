@@ -3,6 +3,8 @@
 #include <stdlib.h>
 
 #include "fs.h"
+#include "backend.h"
+#include "common.h"
 
 #define OPTION(t, p)                           \
     { t, offsetof(struct funnfyfs_cmd_options, p), 1 }
@@ -10,16 +12,6 @@
 
 struct fuse_lowlevel_ops funnyfs_ll_ops = {
     .init = funnyfs_ll_init,
-};
-
-enum funnyfs_mount_type {
-    INIT = 1,
-    REMOUNT,
-};
-
-struct funnfyfs_cmd_options {
-    char *db_path;
-    enum funnyfs_mount_type f_mount_type;
 };
 
 static const struct fuse_opt option_spec[] = {
@@ -36,12 +28,12 @@ void funnyfs_show_help(void)
            "\n");
 }
 
-void funnyfs_context_init() {
-
+int funnyfs_context_init(struct funnfyfs_cmd_options *cmd_options) {
+    return fs_backend_init(cmd_options);
 }
 
 void funnyfs_context_destory() {
-
+    fs_backend_destory();
 }
 
 int main(int argc, char *argv[])
@@ -79,7 +71,15 @@ int main(int argc, char *argv[])
                 ret = 0;
                 goto err_out1;
         }
- 
+
+        if (customize_cmd_options.db_path == NULL ||
+            customize_cmd_options.db_path[0] == '\0')
+        {
+            fprintf(stderr, "必须通过 --db=PATH 指定数据库路径\n");
+            ret = 1;
+            goto err_out1;
+        }
+
         if(opts.mountpoint == NULL) {
                 printf("usage: %s [options] <mountpoint>\n", argv[0]);
                 printf("       %s --help\n", argv[0]);
@@ -99,6 +99,11 @@ int main(int argc, char *argv[])
             goto err_out3;
  
         fuse_daemonize(opts.foreground);
+
+        /// fuse_daemonize 可能fork() 于是在下面初始化我的资源
+        if (0 != funnyfs_context_init(&customize_cmd_options)) {
+            goto err_unmount;
+        }
  
         /* Block until ctrl+c or fusermount -u */
         if (opts.singlethread)
@@ -112,9 +117,11 @@ int main(int argc, char *argv[])
                 config = NULL;
         }
  
+err_unmount:
         fuse_session_unmount(se);
 err_out3:
         fuse_remove_signal_handlers(se);
+        funnyfs_context_destory();
 err_out2:
         fuse_session_destroy(se);
 err_out1:

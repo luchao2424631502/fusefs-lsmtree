@@ -15,7 +15,9 @@ endif()
 add_executable(app src/main.c
     src/backend.c
     src/fs.c
-    include/fs.h)
+    include/fs.h
+    include/backend.h
+    include/common.h)
 # The API level is major*100 + minor, so 3.17 is 317, not 35. The
 # fuse_loop_cfg_* helpers need >= 312; the installed libfuse is 3.18.3.
 target_compile_definitions(app PRIVATE FUSE_USE_VERSION=317)
