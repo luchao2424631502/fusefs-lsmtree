@@ -2,5 +2,11 @@
   "name": "funnyfuse",
   "version-string": "0.1.0",
   "builtin-baseline": "a883d1219da1209e38c5bec577673ae309788a89",
-  "dependencies": ["rocksdb"]
+  "dependencies": [
+    {
+      "name": "protobuf-c",
+      "features": ["tools"]
+    },
+    "rocksdb"
+  ]
 }

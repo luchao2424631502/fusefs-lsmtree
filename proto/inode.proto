@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package funnyfs;
+
+message Inode {
+    uint32 version = 1;
+    uint64 ino = 2;
+    uint32 type = 3;
+    uint32 permissions = 4;
+    uint32 uid = 5;
+    uint32 gid = 6;
+    uint32 nlink = 7;
+
+    oneof details {
+        uint64 parent_ino = 8;
+        uint64 size = 9;
+    }
+}

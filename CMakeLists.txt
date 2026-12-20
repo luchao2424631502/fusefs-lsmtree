@@ -6,6 +6,8 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 find_package(RocksDB CONFIG REQUIRED)
+find_package(protobuf-c CONFIG REQUIRED)
+find_package(Protobuf CONFIG REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FUSE3 IMPORTED_TARGET fuse3)
 if(NOT FUSE3_FOUND)
@@ -21,8 +23,25 @@ add_executable(app src/main.c
 # The API level is major*100 + minor, so 3.17 is 317, not 35. The
 # fuse_loop_cfg_* helpers need >= 312; the installed libfuse is 3.18.3.
 target_compile_definitions(app PRIVATE FUSE_USE_VERSION=317)
-target_link_libraries(app PRIVATE RocksDB::rocksdb PkgConfig::FUSE3)
+target_link_libraries(app PRIVATE RocksDB::rocksdb protobuf-c::protobuf-c PkgConfig::FUSE3)
 target_include_directories(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+# proto-c 
+set(PROTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/proto")
+set(GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+
+add_custom_command(
+    OUTPUT ${GEN_DIR}/inode.pb-c.c ${GEN_DIR}/inode.pb-c.h
+    COMMAND protobuf::protoc
+        --plugin=protoc-gen-c=$<TARGET_FILE:protobuf-c::protoc-gen-c>
+        --proto_path=${PROTO_DIR}
+        --c_out=${GEN_DIR}
+        ${PROTO_DIR}/inode.proto
+    DEPENDS ${PROTO_DIR}/inode.proto
+    VERBATIM
+)
+
+target_sources(app PRIVATE ${GEN_DIR}/inode.pb-c.c)
+target_include_directories(app PRIVATE ${GEN_DIR})
 
 enable_testing()
 add_executable(dependency_smoke tests/dependency_smoke.c)
