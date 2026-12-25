@@ -1,16 +1,28 @@
 #ifndef BACKEND_H_
 #define BACKEND_H_
 
+#include <stddef.h>
+#include <stdint.h>
 #include <rocksdb/c.h>
 #include "common.h"
 
 struct fs_inode;
+
+struct Value {
+    void *buffer;
+    size_t len;
+};
 
 struct fs_backend_root {
     const char *db_path;
     rocksdb_t *db;
     rocksdb_options_t *options;
 };
+
+extern void Value_init(struct Value *value, size_t len);
+extern void Value_free(struct Value *value);
+extern struct Value inode_serialize(const struct fs_inode *mem_inode);
+extern int inode_deserialize(struct Value *value, struct fs_inode *mem_inode);
 
 extern int fs_backend_init(struct funnfyfs_cmd_options *); 
 extern void fs_backend_destory();

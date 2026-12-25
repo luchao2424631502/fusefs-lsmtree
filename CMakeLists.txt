@@ -14,17 +14,6 @@ if(NOT FUSE3_FOUND)
     message(FATAL_ERROR "Install macFUSE with FUSE 3 from https://macfuse.github.io/")
 endif()
 
-add_executable(app src/main.c
-    src/backend.c
-    src/fs.c
-    include/fs.h
-    include/backend.h
-    include/common.h)
-# The API level is major*100 + minor, so 3.17 is 317, not 35. The
-# fuse_loop_cfg_* helpers need >= 312; the installed libfuse is 3.18.3.
-target_compile_definitions(app PRIVATE FUSE_USE_VERSION=317)
-target_link_libraries(app PRIVATE RocksDB::rocksdb protobuf-c::protobuf-c PkgConfig::FUSE3)
-target_include_directories(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 # proto-c 
 set(PROTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/proto")
 set(GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}")
@@ -40,8 +29,21 @@ add_custom_command(
     VERBATIM
 )
 
-target_sources(app PRIVATE ${GEN_DIR}/inode.pb-c.c)
-target_include_directories(app PRIVATE ${GEN_DIR})
+add_library(inode_proto STATIC ${GEN_DIR}/inode.pb-c.c ${GEN_DIR}/inode.pb-c.h)
+target_link_libraries(inode_proto PUBLIC protobuf-c::protobuf-c)
+target_include_directories(inode_proto PUBLIC ${GEN_DIR})
+
+add_executable(app src/main.c
+    src/backend.c
+    src/fs.c
+    include/fs.h
+    include/backend.h
+    include/common.h)
+# The API level is major*100 + minor, so 3.17 is 317, not 35. The
+# fuse_loop_cfg_* helpers need >= 312; the installed libfuse is 3.18.3.
+target_compile_definitions(app PRIVATE FUSE_USE_VERSION=317)
+target_link_libraries(app PRIVATE RocksDB::rocksdb inode_proto PkgConfig::FUSE3)
+target_include_directories(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
 enable_testing()
 add_executable(dependency_smoke tests/dependency_smoke.c)
@@ -57,3 +59,17 @@ set_target_properties(dependency_smoke PROPERTIES
 target_compile_definitions(dependency_smoke PRIVATE FUSE_USE_VERSION=317)
 target_link_libraries(dependency_smoke PRIVATE RocksDB::rocksdb PkgConfig::FUSE3)
 add_test(NAME dependency_smoke COMMAND dependency_smoke)
+
+add_executable(backend_inode_test
+    tests/backend_inode_test.c
+    src/backend.c
+)
+set_target_properties(backend_inode_test PROPERTIES
+    C_STANDARD 17
+    C_STANDARD_REQUIRED YES
+    C_EXTENSIONS NO
+    LINKER_LANGUAGE CXX
+)
+target_include_directories(backend_inode_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(backend_inode_test PRIVATE RocksDB::rocksdb inode_proto)
+add_test(NAME backend_inode_test COMMAND backend_inode_test)

@@ -26,11 +26,6 @@ int GEN_KEY(char buffer[], size_t buffer_len, const char *prefix, uint64_t value
     return snprintf(buffer, buffer_len, "%s:%" PRIu64, prefix, value);
 }
 
-struct Value {
-    void *buffer;
-    size_t len;
-};
-
 void Value_init(struct Value *value, size_t len) {
     value->buffer = NULL;
     value->len = 0;

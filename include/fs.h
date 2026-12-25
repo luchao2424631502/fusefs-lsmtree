@@ -1,6 +1,10 @@
 #ifndef FS_H_
 #define FS_H_
 
+#include <stdint.h>
+
+struct fuse_conn_info;
+
 void funnyfs_ll_init(void *userdata, struct fuse_conn_info *conn);
 
 enum fs_inode_kind {
