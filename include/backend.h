@@ -29,9 +29,10 @@ extern void fs_backend_destory();
 extern int fs_backend_put_inode(const struct fs_inode *inode);
 extern int fs_backend_get_inode(uint64_t ino, struct fs_inode *out);
 
-#define ROCKSDB_OPEN_FAIL 1
-#define ROCKSDB_PUT_FAIL  2
-#define ROCKSDB_GET_FAIL  3
-#define ROCKSDB_NOT_FOUND 4
+#define ROCKSDB_OPEN_FAIL       1
+#define ROCKSDB_PUT_FAIL        2
+#define ROCKSDB_GET_FAIL        3
+#define ROCKSDB_NOT_FOUND       4
+#define ROCKSDB_INVALID_ROOT    5
 
 #endif

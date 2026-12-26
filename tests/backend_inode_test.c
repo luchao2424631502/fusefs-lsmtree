@@ -181,6 +181,35 @@ out:
     return rc;
 }
 
+static int raw_rocksdb_delete(const char *db_path, const char *key) {
+    rocksdb_options_t *options = rocksdb_options_create();
+    rocksdb_writeoptions_t *write_options = rocksdb_writeoptions_create();
+    char *error = NULL;
+    int rc = 0;
+
+    rocksdb_t *db = rocksdb_open(options, db_path, &error);
+    if (error != NULL || db == NULL) {
+        fprintf(stderr, "raw rocksdb_open failed: %s\n",
+                error ? error : "unknown");
+        rocksdb_free(error);
+        rc = 1;
+        goto out;
+    }
+
+    rocksdb_delete(db, write_options, key, strlen(key), &error);
+    if (error != NULL) {
+        fprintf(stderr, "raw rocksdb_delete failed: %s\n", error);
+        rocksdb_free(error);
+        rc = 1;
+    }
+
+    rocksdb_close(db);
+out:
+    rocksdb_writeoptions_destroy(write_options);
+    rocksdb_options_destroy(options);
+    return rc;
+}
+
 /* -------------------------------------------------------------------------
  * 1. inode_serialize / inode_deserialize 单元测试
  * ------------------------------------------------------------------------- */
@@ -694,6 +723,290 @@ cleanup:
     return rc;
 }
 
+/* -------------------------------------------------------------------------
+ * 3. fs_backend_init (REMOUNT 校验) 单元测试
+ * ------------------------------------------------------------------------- */
+
+static int try_remount(const char *db_path) {
+    struct funnfyfs_cmd_options opts = {
+        .db_path = (char *)db_path,
+        .f_mount_type = REMOUNT,
+    };
+    return fs_backend_init(&opts);
+}
+
+static int test_remount_nonexistent_db(void) {
+    struct test_db_env env;
+    memset(&env, 0, sizeof(env));
+    snprintf(env.parent_dir, sizeof(env.parent_dir),
+             "backend-remount-missing-XXXXXX");
+    if (mkdtemp(env.parent_dir) == NULL) {
+        perror("mkdtemp");
+        return 1;
+    }
+    env.parent_created = 1;
+
+    int rc = 0;
+    int n = snprintf(env.db_path, sizeof(env.db_path),
+                     "%s/does-not-exist", env.parent_dir);
+    if (n <= 0 || (size_t)n >= sizeof(env.db_path)) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    if (try_remount(env.db_path) != ROCKSDB_OPEN_FAIL) {
+        fprintf(stderr, "FAIL: expected ROCKSDB_OPEN_FAIL for nonexistent DB\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    struct fs_inode out = {0};
+    if (fs_backend_get_inode(1, &out) != ROCKSDB_GET_FAIL) {
+        fprintf(stderr, "FAIL: backend should stay closed after open failure\n");
+        rc = 1;
+    }
+
+cleanup:
+    /* RocksDB 在 create_if_missing=0 失败前仍可能创建目录与 LOCK/LOG，需用 destroy_db 清理 */
+    if (test_db_cleanup(&env) != 0) {
+        rc = 1;
+    }
+    return rc;
+}
+
+static int test_remount_missing_root_inode(void) {
+    struct test_db_env env;
+    if (test_db_create_and_init(&env) != 0) {
+        test_db_cleanup(&env);
+        return 1;
+    }
+
+    int rc = 0;
+    fs_backend_destory();
+
+    /* 删除根 inode 记录，模拟未正确初始化的空库 */
+    if (raw_rocksdb_delete(env.db_path, "inode:1") != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    int remount_rc = try_remount(env.db_path);
+    if (remount_rc != ROCKSDB_NOT_FOUND) {
+        fprintf(stderr, "FAIL: expected ROCKSDB_NOT_FOUND (%d), got %d\n",
+                ROCKSDB_NOT_FOUND, remount_rc);
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* 验证失败路径已主动释放资源（不手动调用 fs_backend_destory） */
+    struct fs_inode out = {0};
+    if (fs_backend_get_inode(1, &out) != ROCKSDB_GET_FAIL) {
+        fprintf(stderr, "FAIL: backend should be closed after remount failure\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    if (test_db_cleanup(&env) != 0) {
+        rc = 1;
+    }
+    return rc;
+}
+
+static int test_remount_corrupted_or_mismatched_root_inode(void) {
+    struct test_db_env env;
+    if (test_db_create_and_init(&env) != 0) {
+        test_db_cleanup(&env);
+        return 1;
+    }
+
+    int rc = 0;
+    fs_backend_destory();
+
+    /* 1. inode:1 写入损坏字节流 -> ROCKSDB_GET_FAIL */
+    const uint8_t corrupted[] = {0xff, 0xaa, 0xbb, 0xcc};
+    if (raw_rocksdb_put(env.db_path, "inode:1", corrupted, sizeof(corrupted)) != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    int remount_rc = try_remount(env.db_path);
+    if (remount_rc != ROCKSDB_GET_FAIL) {
+        fprintf(stderr, "FAIL: expected ROCKSDB_GET_FAIL for corrupted root, got %d\n",
+                remount_rc);
+        rc = 1;
+        goto cleanup;
+    }
+
+    struct fs_inode out = {0};
+    if (fs_backend_get_inode(1, &out) != ROCKSDB_GET_FAIL) {
+        fprintf(stderr, "FAIL: backend not cleaned up after corrupted root\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    /* 2. inode:1 内部 ino=2 与 key 不一致 -> ROCKSDB_GET_FAIL
+     *    直接用 raw_rocksdb_put 也能顺带验证上一步失败已释放 RocksDB 锁 */
+    struct fs_inode wrong_ino = {
+        .ino = 2,
+        .kind = FS_INODE_DIR,
+        .permissions = 0755,
+        .uid = getuid(),
+        .gid = getgid(),
+        .nlink = 2,
+        .details.parent_ino = 1,
+    };
+    struct Value packed = inode_serialize(&wrong_ino);
+    if (packed.buffer == NULL) {
+        rc = 1;
+        goto cleanup;
+    }
+    int put_rc = raw_rocksdb_put(env.db_path, "inode:1", packed.buffer, packed.len);
+    Value_free(&packed);
+    if (put_rc != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    remount_rc = try_remount(env.db_path);
+    if (remount_rc != ROCKSDB_GET_FAIL) {
+        fprintf(stderr, "FAIL: expected ROCKSDB_GET_FAIL for mismatched root ino, got %d\n",
+                remount_rc);
+        rc = 1;
+        goto cleanup;
+    }
+
+    if (fs_backend_get_inode(1, &out) != ROCKSDB_GET_FAIL) {
+        fprintf(stderr, "FAIL: backend not cleaned up after mismatched root ino\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    if (test_db_cleanup(&env) != 0) {
+        rc = 1;
+    }
+    return rc;
+}
+
+static int test_remount_invalid_root_metadata(void) {
+    struct test_db_env env;
+    if (test_db_create_and_init(&env) != 0) {
+        test_db_cleanup(&env);
+        return 1;
+    }
+
+    int rc = 0;
+    fs_backend_destory();
+
+    const struct fs_inode invalid_roots[] = {
+        {
+            /* 类型为普通文件而非目录 */
+            .ino = 1,
+            .kind = FS_INODE_REG,
+            .permissions = 0644,
+            .uid = getuid(),
+            .gid = getgid(),
+            .nlink = 1,
+            .details.size = 0,
+        },
+        {
+            /* 目录但 parent_ino != 1 (非 1 正数) */
+            .ino = 1,
+            .kind = FS_INODE_DIR,
+            .permissions = 0755,
+            .uid = getuid(),
+            .gid = getgid(),
+            .nlink = 2,
+            .details.parent_ino = 2,
+        },
+        {
+            /* 目录但 parent_ino == 0 */
+            .ino = 1,
+            .kind = FS_INODE_DIR,
+            .permissions = 0755,
+            .uid = getuid(),
+            .gid = getgid(),
+            .nlink = 2,
+            .details.parent_ino = 0,
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(invalid_roots) / sizeof(invalid_roots[0]); i++) {
+        struct Value packed = inode_serialize(&invalid_roots[i]);
+        if (packed.buffer == NULL) {
+            fprintf(stderr, "FAIL: inode_serialize failed for invalid_roots[%zu]\n", i);
+            rc = 1;
+            goto cleanup;
+        }
+        /* 若上一次 remount 失败未关闭 DB，这里 raw_rocksdb_put 会因锁冲突直接失败 */
+        int put_rc = raw_rocksdb_put(env.db_path, "inode:1", packed.buffer, packed.len);
+        Value_free(&packed);
+        if (put_rc != 0) {
+            rc = 1;
+            goto cleanup;
+        }
+
+        int remount_rc = try_remount(env.db_path);
+        if (remount_rc != ROCKSDB_INVALID_ROOT) {
+            fprintf(stderr,
+                    "FAIL: invalid_roots[%zu] expected ROCKSDB_INVALID_ROOT (%d), got %d\n",
+                    i, ROCKSDB_INVALID_ROOT, remount_rc);
+            rc = 1;
+            goto cleanup;
+        }
+
+        struct fs_inode out = {0};
+        if (fs_backend_get_inode(1, &out) != ROCKSDB_GET_FAIL) {
+            fprintf(stderr,
+                    "FAIL: backend not cleaned up after invalid_roots[%zu]\n", i);
+            rc = 1;
+            goto cleanup;
+        }
+    }
+
+    /* 恢复合法根元数据后，再次 REMOUNT 应成功 */
+    struct fs_inode valid_root = {
+        .ino = 1,
+        .kind = FS_INODE_DIR,
+        .permissions = 0755,
+        .uid = getuid(),
+        .gid = getgid(),
+        .nlink = 2,
+        .details.parent_ino = 1,
+    };
+    struct Value packed = inode_serialize(&valid_root);
+    if (packed.buffer == NULL) {
+        rc = 1;
+        goto cleanup;
+    }
+    int put_rc = raw_rocksdb_put(env.db_path, "inode:1", packed.buffer, packed.len);
+    Value_free(&packed);
+    if (put_rc != 0) {
+        rc = 1;
+        goto cleanup;
+    }
+
+    if (try_remount(env.db_path) != 0) {
+        fprintf(stderr, "FAIL: expected remount to succeed after restoring valid root\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+    struct fs_inode got = {0};
+    if (fs_backend_get_inode(1, &got) != 0 || check_inode_equal(&valid_root, &got) != 0) {
+        fprintf(stderr, "FAIL: restored root inode mismatch after remount\n");
+        rc = 1;
+        goto cleanup;
+    }
+
+cleanup:
+    if (test_db_cleanup(&env) != 0) {
+        rc = 1;
+    }
+    return rc;
+}
+
 typedef int (*test_fn)(void);
 
 struct test_case {
@@ -711,6 +1024,10 @@ int main(void) {
         {"test_backend_put_get_and_overwrite", test_backend_put_get_and_overwrite},
         {"test_backend_persistence_across_remount", test_backend_persistence_across_remount},
         {"test_backend_get_corrupted_and_ino_mismatch", test_backend_get_corrupted_and_ino_mismatch},
+        {"test_remount_nonexistent_db", test_remount_nonexistent_db},
+        {"test_remount_missing_root_inode", test_remount_missing_root_inode},
+        {"test_remount_corrupted_or_mismatched_root_inode", test_remount_corrupted_or_mismatched_root_inode},
+        {"test_remount_invalid_root_metadata", test_remount_invalid_root_metadata},
     };
 
     int failed = 0;

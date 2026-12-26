@@ -7,7 +7,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 
-#define FUSE_ROOT_ID 1
+#define FUSE_ROOT_ID 1          /// 根对象 Inode号
 #define KEY_LEN_LIMIT 64 
 
 #define INODE       "inode"     /// inode:n
@@ -197,12 +197,14 @@ int fs_backend_init(struct funnfyfs_cmd_options *cmd_options) {
         rocksdb_options_set_error_if_exists(backend_root.options, 0);
     }
 
+    int rc = 0;
     char *error = NULL;
     /// create_db
     backend_root.db = rocksdb_open(backend_root.options, backend_root.db_path, &error);
     if (NULL != error) {
         rocksdb_free(error);
-        return ROCKSDB_OPEN_FAIL;
+        rc = ROCKSDB_OPEN_FAIL;
+        goto fail;
     }
 
     /// 初始化 根目录元数据
@@ -215,18 +217,40 @@ int fs_backend_init(struct funnfyfs_cmd_options *cmd_options) {
             .uid = getuid(),
             .nlink = 2,
 
-            .details.parent_ino = 1,
+            .details.parent_ino = FUSE_ROOT_ID,
         };
 
-        return fs_backend_put_inode(&root);
+        rc = fs_backend_put_inode(&root);
+        if (rc != 0) {
+            goto fail;
+        }
     }
-    /// 读取出根目录元数据
-    /// [TODO]: remount -> 恢复文件系统元数据
+    /// remount -> 恢复文件系统元数据 -> 校验元数据
     else {
-    
+        struct fs_inode root; 
+        rc = fs_backend_get_inode(FUSE_ROOT_ID, &root);
+        if (0 != rc) { // 记录存在
+            goto fail;
+        }
+
+        // 类型为目录?
+        if (root.kind != FS_INODE_DIR) {
+            rc = ROCKSDB_INVALID_ROOT;
+            goto fail;
+        }
+
+        // ino = 1?
+        if (root.ino != FUSE_ROOT_ID || root.details.parent_ino != FUSE_ROOT_ID) {
+            rc = ROCKSDB_INVALID_ROOT;
+            goto fail;
+        }
     }
 
     return 0;
+
+fail: 
+    fs_backend_destory();
+    return rc;
 }
 
 void fs_backend_destory() {
