@@ -12,6 +12,7 @@
 
 struct fuse_lowlevel_ops funnyfs_ll_ops = {
     .init = funnyfs_ll_init,
+    .getattr = funnyfs_ll_getattr,
 };
 
 static const struct fuse_opt option_spec[] = {

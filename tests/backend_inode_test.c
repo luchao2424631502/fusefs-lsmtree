@@ -2,7 +2,6 @@
 
 #include "backend.h"
 #include "common.h"
-#include "fs.h"
 #include "inode.pb-c.h"
 
 #include <inttypes.h>

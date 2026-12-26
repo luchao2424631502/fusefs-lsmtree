@@ -31,11 +31,13 @@ inode 元数据记录节点类型、权限、所有者、所属组和链接数�
 
 目录项按父目录编号组织。`lookup` 通过父目录编号和名字定位单个目录项，`readdir` 按目录项 key 的共同前缀进行遍历。`.` 和 `..` 由目录枚举逻辑根据当前目录和父目录的 inode 编号生成。第一版将普通文件内容保存为单个 value，以简化数据读写。
 
-## 下一步实现目标
+## 实现进度与下一步目标
 
-- [ ] 完成 Remount 校验：通过 `fs_backend_get_inode(FUSE_ROOT_ID, &root)` 读取根 inode，确认记录存在、类型为目录、父目录编号为 1。校验失败时终止挂载并清理资源。
-- [ ] 实现并注册 `.getattr` 回调：根据 inode 编号读取持久化元数据，将 `fs_inode` 转换为 `struct stat`，通过 `fuse_reply_attr()` 返回属性；区分 `ENOENT` 和 `EIO`。
-- [ ] 实际验证 Init、卸载、Remount 后的 `stat`，确认根目录属性可以正确恢复。
+- [x] 完成 Remount 校验：通过 `fs_backend_get_inode(FUSE_ROOT_ID, &root)` 读取根 inode，确认记录存在、类型为目录、父目录编号为 1。校验失败时终止挂载并清理资源。
+- [x] 实现并注册 `.getattr` 回调：根据 inode 编号读取持久化元数据，将 `fs_inode` 转换为 `struct stat`，通过 `fuse_reply_attr()` 返回属性；区分 `ENOENT` 和 `EIO`。
+- [x] 实际验证 Init、卸载、Remount 后的 `stat`，确认根目录属性可以正确恢复。
+- [ ] 打通读目录流程：在存储层实现 `entry:<parent_ino>:<name>` 的查询与前缀遍历（RocksDB Iterator），在 FUSE 层实现并注册 `.lookup` 与 `.readdir` 回调（生成 `.` 和 `..`），验证对挂载点执行 `ls -la`。
+- [ ] 支持创建节点：引入 `next_ino` 分配器，使用 RocksDB WriteBatch 在 `Init` 时原子写入 `inode:1` 与 `next_ino = 2`，并实现创建目录（`.mkdir`）与目录项原子持久化，打通 `mkdir` → `lookup` → `readdir` 闭环。
 
 ## 构建
 

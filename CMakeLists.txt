@@ -41,7 +41,14 @@ add_executable(app src/main.c
     include/common.h)
 # The API level is major*100 + minor, so 3.17 is 317, not 35. The
 # fuse_loop_cfg_* helpers need >= 312; the installed libfuse is 3.18.3.
-target_compile_definitions(app PRIVATE FUSE_USE_VERSION=317)
+set_target_properties(app PROPERTIES
+    NO_SYSTEM_FROM_IMPORTED YES
+)
+target_compile_definitions(app PRIVATE
+    FUSE_USE_VERSION=317
+    FUSE_DARWIN_ENABLE_EXTENSIONS=0
+)
+target_compile_options(app PRIVATE -Wall -Wextra -Werror=incompatible-pointer-types)
 target_link_libraries(app PRIVATE RocksDB::rocksdb inode_proto PkgConfig::FUSE3)
 target_include_directories(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
